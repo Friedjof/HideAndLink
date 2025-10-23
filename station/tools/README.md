@@ -67,5 +67,15 @@ Other built-in commands:
 - `/show` – print saved payload slots (same as `/save list`).
 - `/stop` – pause logging; incoming packets are discarded until `/start`.
 - `/start` – resume logging after `/stop`.
+- `/clear` – wipe the current log output from the screen.
 - `/help` – short command reference.
 - `/quit` – exit the console (also `/exit`, `/q`).
+
+### Code Structure
+
+The CLI is organised under the `hideandlink_console` package:
+
+- `app.py` wires up argparse, serial IO, storage, and curses.
+- `ui.py` renders the TUI and reacts to keyboard input.
+- `commands.py`, `filters.py`, and `messages.py` encapsulate business logic.
+- `serial_worker.py` and `storage.py` handle device IO and persistence.
