@@ -124,6 +124,7 @@ class CommandResult:
     status: str = ""
     send_payload: Optional[str] = None
     log_lines: List[str] = field(default_factory=list)
+    pause: Optional[bool] = None
 
 
 class SerialReader(threading.Thread):
@@ -446,6 +447,8 @@ def _handle_command(
             "  /save clear             Remove all saved payloads.",
             "  /run <slot>             Send a saved payload.",
             "  /show                   List saved payloads.",
+            "  /stop                   Pause capturing new messages.",
+            "  /start                  Resume capturing new messages.",
             "  /help                   Show this help.",
             "  /quit                   Exit the console.",
             "Examples:",
@@ -510,6 +513,22 @@ def _handle_command(
     if name in {"show"}:
         lines = _summarize_saved_commands(saved_commands)
         return CommandResult(status="Saved commands listed.", log_lines=lines)
+    if name in {"stop"}:
+        if remainder:
+            raise ValueError("Usage: /stop")
+        return CommandResult(
+            status="Capture paused.",
+            log_lines=["Capture paused. Incoming messages will be dropped."],
+            pause=True,
+        )
+    if name in {"start"}:
+        if remainder:
+            raise ValueError("Usage: /start")
+        return CommandResult(
+            status="Capture resumed.",
+            log_lines=["Capture resumed. Incoming messages will be logged."],
+            pause=False,
+        )
 
     raise ValueError(f"Unknown command '{name}'.")
 
@@ -589,12 +608,15 @@ def _main_loop(
     input_buffer = ""
     cursor = 0
     history_index = len(history)
+    paused = False
 
     while True:
         try:
             while True:
                 kind, payload = message_queue.get_nowait()
                 if kind == "line":
+                    if paused:
+                        continue
                     messages.append(_parse_message(payload))
                 elif kind == "error":
                     notification_queue.put(payload)
@@ -647,7 +669,7 @@ def _main_loop(
         command_hint: Optional[str] = None
         if input_buffer in {"/", ":"}:
             command_hint = (
-                "Commands: /filter, /filter show, /filter clear, /save, /show, /run, /help, /quit"
+                "Commands: /filter, /filter show, /filter clear, /save, /show, /run, /stop, /start, /help, /quit"
             )
         elif input_buffer.startswith(("/", ":")):
             body = input_buffer[1:]
@@ -675,9 +697,13 @@ def _main_loop(
                     str(idx) for idx in sorted(saved_commands.keys())
                 ) or "none"
                 command_hint = f"Shows all saved payloads. Slots: {saved_keys}"
+            elif stripped.startswith("stop"):
+                command_hint = "Usage: /stop (pause logging of new messages)."
+            elif stripped.startswith("start"):
+                command_hint = "Usage: /start (resume logging of new messages)."
             else:
                 command_hint = (
-                    "Commands: /filter, /filter show, /filter clear, /save, /show, /run, /help, /quit"
+                    "Commands: /filter, /filter show, /filter clear, /save, /show, /run, /stop, /start, /help, /quit"
                 )
 
         status_text = _format_status(filters, status, command_hint)
@@ -735,6 +761,8 @@ def _main_loop(
                 else:
                     if result.log_lines:
                         _append_system_lines(messages, result.log_lines)
+                    if result.pause is not None:
+                        paused = result.pause
                     if result.send_payload is not None:
                         payload = f"{result.send_payload}{newline}".encode(
                             encoding, errors="replace"

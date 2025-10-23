@@ -65,5 +65,7 @@ Check the current filter state:
 Other built-in commands:
 
 - `/show` – print saved payload slots (same as `/save list`).
+- `/stop` – pause logging; incoming packets are discarded until `/start`.
+- `/start` – resume logging after `/stop`.
 - `/help` – short command reference.
 - `/quit` – exit the console (also `/exit`, `/q`).
