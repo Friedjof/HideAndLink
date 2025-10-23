@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <ArduinoJson.h>
 #include <esp_now.h>
 #include <WiFi.h>
 
@@ -7,7 +8,6 @@ void onDataReceived(const esp_now_recv_info_t *info, const uint8_t *data, int le
 
 void setup() {
   Serial.begin(9600);
-  Serial.println("Hello, Arduino!");
 
   WiFi.mode(WIFI_STA);
   esp_now_init();
@@ -21,6 +21,15 @@ void setup() {
 }
 
 void loop() {
+  if (Serial.available()) {
+    String input = Serial.readStringUntil('\n');
+    input.trim();
+    if (input.length() > 0) {
+      // Broadcast to all peers (FF:FF:FF:FF:FF:FF)
+      uint8_t broadcastMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+      esp_now_send(broadcastMac, (uint8_t *)input.c_str(), input.length());
+    }
+  }
   delay(100);
 }
 
@@ -30,13 +39,22 @@ void onDataReceived(const esp_now_recv_info_t *info, const uint8_t *data, int le
   snprintf(macStr, sizeof(macStr), "%02X:%02X:%02X:%02X:%02X:%02X",
     info->src_addr[0], info->src_addr[1], info->src_addr[2],
     info->src_addr[3], info->src_addr[4], info->src_addr[5]);
-  Serial.print(macStr);
-  Serial.print(" -> ");
+
+  String payload;
+  payload.reserve(len);
+
   if (data != nullptr && len > 0) {
-    Serial.write(data, len);
+    for (int i = 0; i < len; ++i) {
+      payload += static_cast<char>(data[i]);
+    }
   }
-  Serial.print("; Length: ");
-  Serial.print(len);
-  Serial.print("; RSSI: ");
-  Serial.println(info->rx_ctrl->rssi);
+
+  DynamicJsonDocument doc(256);
+  doc["src_mac"] = macStr;
+  doc["length"] = len;
+  doc["rssi"] = info->rx_ctrl->rssi;
+  doc["data"] = payload;
+
+  serializeJson(doc, Serial);
+  Serial.println();
 }

@@ -1,0 +1,9 @@
+**/.pio/
+**/.vscode/
+
+**/.venv/
+**/.uv-cache/
+**/__pycache__/
+
+*.log
+*.tmp
