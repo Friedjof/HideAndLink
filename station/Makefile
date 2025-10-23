@@ -26,7 +26,7 @@ else
   MONITOR_FLAG :=
 endif
 
-.PHONY: all build flash monitor run clean list
+.PHONY: all build flash monitor run clean list console
 
 all: build
 
@@ -69,3 +69,20 @@ list:
 	@echo "NR  PORT          DESCRIPTION"
 	@echo "--- ------------- --------------------------------------------------"
 	@$(PLATFORMIO) device list --json-output | jq -r '$(ESP_DEVICE_FILTER) | .[] | (.port | capture("ACM(?<n>[0-9]+)").n) + "   " + .port + "  " + (.description // "")'
+
+ifeq ($(firstword $(MAKECMDGOALS)),console)
+  ARG := $(word 2,$(MAKECMDGOALS))
+  ifneq ($(ARG),)
+    PORT_NR := $(ARG)
+    $(eval $(ARG):;@:)
+  endif
+endif
+
+console:
+	@cmd="uv run console.py"; \
+	if [ -n "$(PORT_NR)" ]; then \
+	  cmd="$$cmd --port /dev/ttyACM$(PORT_NR)"; \
+	else \
+	  echo "Kein Port angegeben. Beispiel: 'make console 0' für /dev/ttyACM0"; \
+	fi; \
+	cd tools && $$cmd

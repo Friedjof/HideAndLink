@@ -22,7 +22,6 @@ HELP_TEXT = textwrap.dedent(
       /stop                   Pause capturing new messages.
       /start                  Resume capturing new messages.
       /clear                  Clear the current log view.
-      /start                  Resume capturing new messages.
       /help                   Show this help.
       /quit                   Exit the console.
     Examples:
@@ -84,6 +83,7 @@ def handle_command(
         return CommandResult(
             status="Capture paused.",
             log_lines=["Capture paused. Incoming messages will be dropped."],
+            log_kind="control",
             pause=True,
         )
     if name in {"start"}:
@@ -92,6 +92,7 @@ def handle_command(
         return CommandResult(
             status="Capture resumed.",
             log_lines=["Capture resumed. Incoming messages will be logged."],
+            log_kind="control",
             pause=False,
         )
     if name in {"clear"}:
@@ -99,6 +100,8 @@ def handle_command(
             raise ValueError("Usage: /clear")
         return CommandResult(
             status="Log cleared.",
+            log_lines=["Log cleared."],
+            log_kind="control",
             clear_log=True,
         )
 

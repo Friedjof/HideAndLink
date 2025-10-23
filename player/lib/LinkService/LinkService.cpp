@@ -5,7 +5,12 @@ LinkService::LinkService() {
 
 void LinkService::begin() {
   WiFi.mode(WIFI_STA);
-  esp_now_init();
+  WiFi.setChannel(0);
+
+  if (esp_now_init() != ESP_OK) {
+    Serial.println("Error initializing ESP-NOW");
+    return;
+  }
 
   esp_now_peer_info_t peerInfo = {};
   memcpy(peerInfo.peer_addr, BCAST, 6);

@@ -4,38 +4,54 @@ from __future__ import annotations
 
 import curses
 import queue
+from datetime import datetime
 from typing import Callable, Dict, List, Optional
 
 from .commands import handle_command
-from .config import LOG_PAD, PROMPT, REFRESH_MS
+from .config import GAME_STATE_LETTERS, LOG_PAD, PROMPT, REFRESH_MS
 from .filters import matches_filters
-from .messages import append_system_lines, parse_message
-from .models import FilterConfig, Message
+from .messages import append_sent_message, append_system_lines, parse_message
+from .models import FilterConfig, Message, PeerInfo
 
 
 def _resize_windows(
     stdscr: "curses._CursesWindow",
-) -> tuple["curses._CursesWindow", "curses._CursesWindow", "curses._CursesWindow"]:
+) -> tuple[
+    "curses._CursesWindow",
+    "curses._CursesWindow",
+    "curses._CursesWindow",
+    "curses._CursesWindow",
+]:
     height, width = stdscr.getmaxyx()
-    log_height = max(1, height - LOG_PAD)
-    status_y = log_height
-    input_y = min(height - 1, log_height + 1)
+    peers_width = max(18, min(32, width // 4))
+    log_width = max(24, width - peers_width)
+    if log_width < 24:
+        log_width = max(24, width - 18)
+        peers_width = max(18, width - log_width)
 
-    log_win = curses.newwin(log_height, width, 0, 0)
-    status_win = curses.newwin(1, width, status_y, 0)
-    input_win = curses.newwin(1, width, input_y, 0)
+    input_height = 3
+    status_height = 1
+    log_height = max(1, height - (input_height + status_height))
+    status_y = log_height
+    input_y = status_y + status_height
+
+    log_win = curses.newwin(log_height, log_width, 0, 0)
+    peers_win = curses.newwin(log_height, peers_width, 0, log_width)
+    status_win = curses.newwin(status_height, width, status_y, 0)
+    input_win = curses.newwin(input_height, width, input_y, 0)
 
     log_win.scrollok(True)
     log_win.idlok(True)
     input_win.keypad(True)
     stdscr.keypad(True)
 
-    return log_win, status_win, input_win
+    return log_win, peers_win, status_win, input_win
 
 
 def _apply_window_colors(
     stdscr: "curses._CursesWindow",
     log_win: "curses._CursesWindow",
+    peers_win: "curses._CursesWindow",
     status_win: "curses._CursesWindow",
     input_win: "curses._CursesWindow",
     colors: Dict[str, int],
@@ -44,8 +60,97 @@ def _apply_window_colors(
         return
     stdscr.bkgd(" ", colors["log"])
     log_win.bkgd(" ", colors["log"])
+    peers_win.bkgd(" ", colors.get("peers", colors["log"]))
     status_win.bkgd(" ", colors["status"])
     input_win.bkgd(" ", colors["input"])
+
+
+def _render_peers(
+    peers_win: "curses._CursesWindow",
+    peers: Dict[str, PeerInfo],
+    peer_order: List[str],
+    colors: Dict[str, int],
+) -> None:
+    peers_win.erase()
+    height, width = peers_win.getmaxyx()
+    if height <= 2 or width <= 2:
+        return
+
+    peers_win.box()
+
+    header = " Peers "
+    try:
+        peers_win.addnstr(0, 2, header, max(0, width - 4))
+    except curses.error:
+        pass
+
+    inner_height = height - 2
+    inner_width = width - 2
+    now = datetime.now()
+    row = 1
+    for mac in peer_order:
+        if row > inner_height:
+            break
+        peer = peers.get(mac)
+        if peer is None:
+            continue
+        age_seconds = int((now - peer.last_seen).total_seconds())
+        rssi = peer.last_rssi if peer.last_rssi is not None else "--"
+        event = peer.last_event or ""
+        state = peer.last_state or "-"
+        line = (
+            f"{peer.mac:<17} {rssi:>4} {age_seconds:>4}s "
+            f"{state} {event}"
+        )[: max(0, inner_width)]
+        try:
+            peers_win.addnstr(row, 1, line, inner_width)
+        except curses.error:
+            break
+        row += 1
+
+    peers_win.noutrefresh()
+
+
+def _update_peers(peers: Dict[str, PeerInfo], peer_order: List[str], message: Message) -> None:
+    if message.parsed is None:
+        return
+
+    now = message.timestamp
+
+    if message.kind == "incoming":
+        mac = message.parsed.get("src_mac")
+        if isinstance(mac, str):
+            mac = mac.upper()
+            info = peers.get(mac)
+            if info is None:
+                info = PeerInfo(mac=mac, last_seen=now)
+                peers[mac] = info
+                peer_order.append(mac)
+            info.last_seen = now
+            rssi = message.parsed.get("rssi")
+            if isinstance(rssi, (int, float)):
+                info.last_rssi = int(rssi)
+            label = message.type_label()
+            info.last_event = f"RX {label}" if label else "RX"
+            state_label = message.state_label()
+            if state_label:
+                info.last_state = GAME_STATE_LETTERS.get(state_label, state_label[0].upper())
+    elif message.kind == "control":
+        event = message.parsed.get("event")
+        if isinstance(event, str):
+            event_lower = event.lower()
+            if event_lower in {"tx_result", "tx_queued"}:
+                mac = message.parsed.get("dst_mac") or message.parsed.get("mac")
+                if isinstance(mac, str):
+                    mac = mac.upper()
+                    info = peers.get(mac)
+                    if info is None:
+                        info = PeerInfo(mac=mac, last_seen=now)
+                        peers[mac] = info
+                        peer_order.append(mac)
+                    info.last_seen = now
+                    status = message.parsed.get("status")
+                    info.last_event = f"{event_lower.upper()} {status}" if isinstance(status, str) else event_lower.upper()
 
 
 def run(
@@ -71,18 +176,23 @@ def run(
             "log": curses.color_pair(1),
             "status": curses.color_pair(2),
             "input": curses.color_pair(3),
-            "system": curses.color_pair(4),
+            "system": curses.color_pair(5),
+            "control": curses.color_pair(2),
+            "sent": curses.color_pair(4),
             "raw": curses.color_pair(5),
+            "peers": curses.color_pair(1),
         }
 
     curses.curs_set(1)
     stdscr.timeout(REFRESH_MS)
 
-    log_win, status_win, input_win = _resize_windows(stdscr)
-    _apply_window_colors(stdscr, log_win, status_win, input_win, colors)
+    log_win, peers_win, status_win, input_win = _resize_windows(stdscr)
+    _apply_window_colors(stdscr, log_win, peers_win, status_win, input_win, colors)
     current_size = stdscr.getmaxyx()
 
     messages: List[Message] = []
+    peers: Dict[str, PeerInfo] = {}
+    peer_order: List[str] = []
     status = "Connected"
     input_buffer = ""
     cursor = 0
@@ -94,7 +204,9 @@ def run(
             while True:
                 payload = message_queue.get_nowait()
                 if not paused:
-                    messages.append(parse_message(payload))
+                    msg = parse_message(payload)
+                    messages.append(msg)
+                    _update_peers(peers, peer_order, msg)
         except queue.Empty:
             pass
 
@@ -107,8 +219,8 @@ def run(
         new_size = stdscr.getmaxyx()
         if new_size != current_size:
             curses.resize_term(0, 0)
-            log_win, status_win, input_win = _resize_windows(stdscr)
-            _apply_window_colors(stdscr, log_win, status_win, input_win, colors)
+            log_win, peers_win, status_win, input_win = _resize_windows(stdscr)
+            _apply_window_colors(stdscr, log_win, peers_win, status_win, input_win, colors)
             current_size = new_size
 
         visible_messages = [msg for msg in messages if matches_filters(msg, filters)]
@@ -120,18 +232,21 @@ def run(
             line = msg.display(log_width)
             try:
                 if colors:
-                    if msg.kind == "system":
-                        log_win.attrset(colors["system"])
-                    elif msg.kind == "raw":
-                        log_win.attrset(colors["raw"])
-                    else:
-                        log_win.attrset(colors["log"])
+                    color_key = {
+                        "system": "system",
+                        "raw": "raw",
+                        "sent": "sent",
+                        "control": "control",
+                    }.get(msg.kind, "log")
+                    log_win.attrset(colors.get(color_key, colors["log"]))
                 log_win.addnstr(idx, 0, line, log_width - 1)
             except curses.error:
                 pass
         if colors:
             log_win.attrset(colors["log"])
         log_win.noutrefresh()
+
+        _render_peers(peers_win, peers, peer_order, colors)
 
         command_hint: Optional[str] = None
         if input_buffer in {"/", ":"}:
@@ -170,19 +285,21 @@ def run(
         status_win.noutrefresh()
 
         input_win.erase()
+        input_win.box()
         prompt_line = f"{PROMPT}{input_buffer}"
-        input_width = input_win.getmaxyx()[1]
+        input_height, input_width = input_win.getmaxyx()
+        inner_width = max(0, input_width - 2)
         try:
             if colors:
                 input_win.attrset(colors["input"])
-            input_win.addnstr(0, 0, prompt_line, max(0, input_width - 1))
+            input_win.addnstr(1, 1, prompt_line, inner_width)
         except curses.error:
             pass
-        available = max(0, input_width - len(PROMPT) - 1)
+        available = max(0, inner_width - len(PROMPT))
         input_pos = min(len(input_buffer), available)
-        cursor_column = min(len(PROMPT) + input_pos, max(0, input_width - 1))
+        cursor_column = min(len(PROMPT) + input_pos, inner_width)
         try:
-            input_win.move(0, cursor_column)
+            input_win.move(1, 1 + cursor_column)
         except curses.error:
             pass
         input_win.noutrefresh()
@@ -216,7 +333,9 @@ def run(
                     if result.clear_log:
                         messages.clear()
                     if result.log_lines:
-                        append_system_lines(messages, result.log_lines)
+                        append_system_lines(messages, result.log_lines, kind=result.log_kind)
+                        for msg in messages[-len(result.log_lines) :]:
+                            _update_peers(peers, peer_order, msg)
                     if result.pause is not None:
                         paused = result.pause
                     if result.send_payload is not None:
@@ -224,12 +343,17 @@ def run(
                         if not success:
                             status = "Send failed."
                         else:
+                            append_sent_message(messages, result.send_payload)
                             status = result.status or "Sent saved payload."
                     elif result.status:
                         status = result.status
             elif trimmed:
                 success = send_callback(line)
-                status = "Sent payload." if success else "Send failed."
+                if success:
+                    append_sent_message(messages, line)
+                    status = "Sent payload."
+                else:
+                    status = "Send failed."
             continue
 
         if ch == curses.KEY_LEFT:

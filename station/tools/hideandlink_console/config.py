@@ -1,6 +1,6 @@
 """Shared constants and enumerations for the console."""
 
-PROMPT = "SEND> "
+PROMPT = "[HIDEANDLINK]> "
 LOG_PAD = 2  # one line for status, one for input
 REFRESH_MS = 100
 
@@ -19,3 +19,4 @@ GAME_STATES = {
     4: "GAMEOVER",
 }
 GAME_STATE_LOOKUP = {label.lower(): value for value, label in GAME_STATES.items()}
+GAME_STATE_LETTERS = {label: label[0].upper() for label in GAME_STATES.values()}

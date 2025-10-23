@@ -75,7 +75,14 @@ class Message:
         space = max(0, width - 1)
 
         if self.parsed is None:
-            label = "SYSTEM" if self.kind == "system" else "RAW"
+            if self.kind == "system":
+                label = "SYSTEM"
+            elif self.kind == "sent":
+                label = "SENT"
+            elif self.kind == "control":
+                label = "CONTROL"
+            else:
+                label = "RAW"
             return f"[{timestamp}] {label} {self.raw}"[:space]
 
         src_mac = self.parsed.get("src_mac", "?")
@@ -106,5 +113,17 @@ class CommandResult:
     status: str = ""
     send_payload: Optional[str] = None
     log_lines: List[str] = field(default_factory=list)
+    log_kind: str = "system"
     pause: Optional[bool] = None
     clear_log: bool = False
+
+
+@dataclass
+class PeerInfo:
+    """Aggregated metadata about a peer observed via ESP-NOW traffic."""
+
+    mac: str
+    last_seen: datetime
+    last_rssi: Optional[int] = None
+    last_event: str = ""
+    last_state: Optional[str] = None

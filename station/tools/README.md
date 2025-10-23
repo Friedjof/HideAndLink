@@ -1,8 +1,9 @@
 ## Serial Console
 
-This curses-based TUI splits the screen into three regions:
+This curses-based TUI splits the screen into four regions:
 
-- **Log window** (top): shows incoming ESP-NOW packets.
+- **Log window** (top left): shows incoming ESP-NOW packets and local actions.
+- **Peer list** (top right): last seen devices with RSSI, current game-state letter, and most recent event; peers stay in discovery order for stable viewing.
 - **Status bar** (middle): current connection state and active filters.
 - **Send prompt** (bottom): type a payload or command, press Enter to send.
 
@@ -20,6 +21,8 @@ Adjust `--port`, `--baudrate`, `--newline`, or `--history-file` as needed.
 
 - Enter any text at the `SEND>` prompt and press Enter. The console appends the configured newline (default `\n`) and writes it to the serial connection.
 - History navigation uses the arrow keys. Ctrl+C / Ctrl+D exits.
+- Outgoing messages appear in green in the log; control commands like `/stop`, `/start`, and `/clear` are highlighted in yellow.
+- The ESP confirms transmissions with yellow `TX queued` / `TX result` entries so you know when packets are buffered and actually delivered.
 
 ### Reusing Saved Payloads
 
